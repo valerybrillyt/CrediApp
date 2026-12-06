@@ -21,7 +21,8 @@ cp .env.example .env
 
 Variables (ya vienen con los valores de la app):
 
-- `PORT` — puerto local (por defecto `3001`)
+- `HOST` — interfaz (por defecto `0.0.0.0`, para que Ubuntu lo acepte desde fuera)
+- `PORT` — puerto (por defecto `4600`)
 - `SUPABASE_URL` / `SUPABASE_KEY` — mismas que en `lib/supabase_auth_service.dart`
 - `API_KEY` — clave que deben enviar los clientes en `x-api-key`
 
@@ -37,13 +38,41 @@ npm run dev
 Health check (sin API key):
 
 ```bash
-curl http://localhost:3001/health
+curl http://localhost:4600/health
 ```
 
 Consultar identidad:
 
 ```bash
-curl -H "x-api-key: sb_publishable_7krO34CKxmKQxdYeQwtbxQ_DOnd1xrG" "http://localhost:3001/api/v1/identidad?tipo=dni&numero=12345678"
+curl -H "x-api-key: sb_publishable_7krO34CKxmKQxdYeQwtbxQ_DOnd1xrG" "http://localhost:4600/api/v1/identidad?tipo=dni&numero=12345678"
+```
+
+## Despliegue en Ubuntu (puerto 4600)
+
+En el servidor, con Node 18+ y el código en `api-identidad`:
+
+```bash
+cd api-identidad
+sudo bash deploy/install-ubuntu.sh
+```
+
+Eso copia la app a `/opt/crediapp/api-identidad`, crea el usuario de sistema `crediapp`,
+instala dependencias de producción, deja `HOST=0.0.0.0` y `PORT=4600` en `.env`,
+y activa el servicio systemd `crediapp-api-identidad`. Si `ufw` está activo, abre el puerto 4600.
+
+Comandos útiles:
+
+```bash
+curl http://127.0.0.1:4600/health
+sudo systemctl status crediapp-api-identidad
+sudo systemctl restart crediapp-api-identidad
+sudo journalctl -u crediapp-api-identidad -f
+```
+
+La app Flutter tiene que apuntar a esa máquina:
+
+```bash
+La app usa `http://34.237.18.97:4600`. Salud: `http://34.237.18.97:4600/health`.
 ```
 
 ## Respuestas

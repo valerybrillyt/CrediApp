@@ -8,7 +8,12 @@ const { apiKeyMiddleware } = require('./middleware/apiKey');
 const identidadRouter = require('./routes/identidad');
 
 const app = express();
-const port = Number(process.env.PORT) || 3001;
+const port = Number(process.env.PORT) || 4600;
+const host = process.env.HOST || '0.0.0.0';
+
+if (process.env.TRUST_PROXY === '1') {
+  app.set('trust proxy', 1);
+}
 
 app.use(cors());
 app.use(express.json());
@@ -37,6 +42,6 @@ app.use((_req, res) => {
   res.status(404).json({ encontrado: false, mensaje: 'Ruta no encontrada' });
 });
 
-app.listen(port, () => {
-  console.log(`api-identidad escuchando en http://localhost:${port}`);
+app.listen(port, host, () => {
+  console.log(`api-identidad escuchando en http://${host}:${port}`);
 });

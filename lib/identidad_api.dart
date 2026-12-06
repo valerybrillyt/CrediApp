@@ -1,13 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-/// URL del API Node local.
-/// Emulador Android → 10.0.2.2; en escritorio/web → localhost.
-/// Override: `--dart-define=IDENTIDAD_API_URL=http://192.168.x.x:3001`
+/// API de identidad desplegado. Override: `--dart-define=IDENTIDAD_API_URL=...`
+const identidadApiUrlDesplegada = 'http://34.237.18.97:4600';
 const _identidadApiUrlDefine = String.fromEnvironment('IDENTIDAD_API_URL');
 
 /// Misma publishable key de Supabase / `API_KEY` en `api-identidad/.env`.
@@ -18,11 +15,7 @@ const identidadApiKey = String.fromEnvironment(
 
 String identidadApiBaseUrl() {
   if (_identidadApiUrlDefine.isNotEmpty) return _identidadApiUrlDefine;
-  if (kIsWeb) return 'http://localhost:3001';
-  try {
-    if (Platform.isAndroid) return 'http://10.0.2.2:3001';
-  } catch (_) {}
-  return 'http://localhost:3001';
+  return identidadApiUrlDesplegada;
 }
 
 class PersonaIdentidad {

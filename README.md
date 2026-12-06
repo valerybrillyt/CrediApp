@@ -136,12 +136,8 @@ npm install
 npm run dev
 ```
 
-3. En la app (modo desarrollo), al registrar un cliente usa **Consultar documento**.
-   El emulador Android apunta a `http://10.0.2.2:3001`. En un teléfono físico:
-
-```bash
-flutter run --dart-define=IDENTIDAD_API_URL=http://IP_DE_TU_PC:3001
-```
+3. En la app, al registrar un cliente usa **Consultar documento**. La consulta va a
+   `http://34.237.18.97:4600` (`/health` confirma que el servicio está arriba).
 
 Detalle del endpoint y datos de prueba: `api-identidad/README.md`.
 

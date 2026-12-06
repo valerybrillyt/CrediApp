@@ -54,3 +54,5 @@ app.*.map.json
 # API de identidad (Node)
 api-identidad/.env
 api-identidad/node_modules/
+api-identidad/dist/
+api-identidad/crediapp-api-identidad-dist.tar.gz

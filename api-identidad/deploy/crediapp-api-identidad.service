@@ -1,0 +1,19 @@
+[Unit]
+Description=CrediAPP API de identidad
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=crediapp
+Group=crediapp
+WorkingDirectory=/opt/crediapp/api-identidad
+Environment=NODE_ENV=production
+EnvironmentFile=/opt/crediapp/api-identidad/.env
+ExecStart=/usr/bin/node src/index.js
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
