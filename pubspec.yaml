@@ -2,7 +2,7 @@ name: crediapp
 description: "CrediAPP - gestión de préstamos y cobros."
 publish_to: 'none'
 
-version: 1.12.1+23
+version: 1.13.0+25
 
 environment:
   sdk: ^3.10.7
@@ -42,6 +42,7 @@ flutter:
 
   assets:
     - assets/plantillas/declaracion_jurada_marcadores.docx
+    - assets/plantillas/contrato_privado_prestamo_marcadores.docx
 
   fonts:
     - family: Inter

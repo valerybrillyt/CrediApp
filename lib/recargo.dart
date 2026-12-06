@@ -43,7 +43,8 @@ bool clienteConCuotaVencida(
   for (final prestamo in prestamos) {
     if (prestamo.clienteId != clienteId) continue;
     if (prestamo.estado == EstadoPrestamo.cancelado ||
-        prestamo.estado == EstadoPrestamo.finalizado) {
+        prestamo.estado == EstadoPrestamo.finalizado ||
+        prestamo.estado == EstadoPrestamo.pendienteContrato) {
       continue;
     }
     for (final cuota in prestamo.cuotas) {
@@ -65,6 +66,10 @@ const int maximoPrestamosPorCliente = 2;
 bool prestamoVigente(Prestamo p) =>
     p.estado == EstadoPrestamo.activo || p.estado == EstadoPrestamo.atrasado;
 
+/// Ocupa cupo del máximo (2): vigentes o aún sin contrato.
+bool prestamoOcupaCupo(Prestamo p) =>
+    prestamoVigente(p) || p.estado == EstadoPrestamo.pendienteContrato;
+
 /// Préstamos vigentes del cliente, del primero que se le dio al último.
 /// La lista de la app viene del más nuevo al más viejo, por eso se invierte.
 List<Prestamo> prestamosVigentesDe(
@@ -74,6 +79,13 @@ List<Prestamo> prestamosVigentesDe(
     .where((p) => p.clienteId == clienteId && prestamoVigente(p))
     .toList()
     .reversed
+    .toList();
+
+List<Prestamo> prestamosQueOcupanCupoDe(
+  Iterable<Prestamo> prestamos,
+  String clienteId,
+) => prestamos
+    .where((p) => p.clienteId == clienteId && prestamoOcupaCupo(p))
     .toList();
 
 /// 1 para el primero, 2 para el segundo. 0 si ya no está vigente.
@@ -97,7 +109,7 @@ String? errorVerificacionCliente(String verificacion) {
 
 /// Mensaje si ya no se le puede dar otro préstamo; null si puede.
 String? errorLimitePrestamos(Iterable<Prestamo> prestamos, String clienteId) {
-  final vigentes = prestamosVigentesDe(prestamos, clienteId).length;
-  if (vigentes < maximoPrestamosPorCliente) return null;
-  return 'Este cliente ya tiene $vigentes préstamos vigentes (el máximo es $maximoPrestamosPorCliente). Podrás darle otro cuando termine de pagar uno.';
+  final ocupados = prestamosQueOcupanCupoDe(prestamos, clienteId).length;
+  if (ocupados < maximoPrestamosPorCliente) return null;
+  return 'Este cliente ya tiene $ocupados préstamos en curso o incompletos (el máximo es $maximoPrestamosPorCliente). Completa el contrato o termina de cobrar uno antes de dar otro.';
 }

@@ -159,6 +159,8 @@ Los scripts están en `supabase/`. Se pegan en **SQL Editor** y se pueden volver
 | `cuentas_solo_admin.sql` | Solo el administrador elimina cuentas. |
 | `parametros_nube.sql` | Límites del sistema e historial del administrador. |
 | `declaracion_jurada.sql` | PDF firmado de la declaración jurada por cliente + lectura admin. Ejecutar una vez en SQL Editor. |
+| `contrato_prestamo.sql` | Tabla del contrato (PDF/Word), políticas, lectura admin y `pendiente_contrato`. Pegar una vez en SQL Editor. |
+| `contrato_prestamo_pendiente.sql` | Solo si la tabla ya existía: amplía el tope para Word. Si corres el completo, no hace falta. |
 
 No ejecutes scripts que reemplacen `es_administrador()`: en el proyecto del equipo esa función
 define quién es administrador y no debe cambiarse.

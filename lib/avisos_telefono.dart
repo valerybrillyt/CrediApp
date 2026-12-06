@@ -71,7 +71,8 @@ List<AvisoProgramado> planAvisosTelefono({
 
   for (final prestamo in prestamos) {
     if (prestamo.estado == EstadoPrestamo.cancelado ||
-        prestamo.estado == EstadoPrestamo.finalizado) {
+        prestamo.estado == EstadoPrestamo.finalizado ||
+        prestamo.estado == EstadoPrestamo.pendienteContrato) {
       continue;
     }
     final cuota = cuotaEnTurno(prestamo);
@@ -272,7 +273,8 @@ List<AvisoEnHora> avisosPorCuota(
 
   for (final prestamo in prestamos) {
     if (prestamo.estado == EstadoPrestamo.cancelado ||
-        prestamo.estado == EstadoPrestamo.finalizado) {
+        prestamo.estado == EstadoPrestamo.finalizado ||
+        prestamo.estado == EstadoPrestamo.pendienteContrato) {
       continue;
     }
     for (final cuota in prestamo.cuotas) {
