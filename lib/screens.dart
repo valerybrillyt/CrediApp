@@ -16,6 +16,8 @@ import 'package:image_picker/image_picker.dart';
 import 'abrir_word_stub.dart' if (dart.library.io) 'abrir_word_io.dart';
 import 'compromiso.dart';
 import 'declaracion_jurada.dart';
+import 'contrato_prestamo.dart';
+import 'contrato_prestamo_page.dart';
 import 'ocr_documento.dart';
 import 'compromiso_page.dart';
 import 'comprobantes_pago.dart';
@@ -1296,36 +1298,47 @@ Future<void> _cargarDatosUsuarioIniciales() async {
       final monto = (fila['monto_prestado'] as num?)?.toDouble() ?? 0;
       final tasa = (fila['tasa_interes'] as num?)?.toDouble() ?? 0;
       final n = (fila['numero_cuotas'] as num?)?.toInt() ?? lista.length;
-      final cuotasFinales = lista.isNotEmpty
-          ? lista
-          : List.generate(
-              n,
-              (i) => Cuota(
-                numero: i + 1,
-                fecha: '—',
-                monto: n > 0 ? monto * (1 + tasa / 100) / n : 0,
-                estado: EstadoCuota.pendiente,
-              ),
-            );
+      final pendienteContrato =
+          estadoOriginal == 'pendiente_contrato' ||
+          estadoOriginal == 'pendiente';
 
-      final todasPagadas =
-          cuotasFinales.isNotEmpty &&
-          cuotasFinales.every((c) => c.saldoPendiente <= 0.001);
-      final algunaVencida = cuotasFinales.any(
-        (c) => c.estado == EstadoCuota.vencida && c.saldoPendiente > 0.001,
-      );
-
-      String estadoNuevo;
-      if (estadoOriginal == 'cancelado') {
-        estadoNuevo = 'cancelado';
-      } else if (todasPagadas) {
-        estadoNuevo = 'finalizado';
-      } else if (algunaVencida) {
-        estadoNuevo = 'atrasado';
+      // Sin contrato: no se inventan cuotas ni se marca como activo.
+      final List<Cuota> cuotasFinales;
+      final String estadoNuevo;
+      if (pendienteContrato) {
+        cuotasFinales = lista;
+        estadoNuevo = 'pendiente_contrato';
       } else {
-        estadoNuevo = 'activo';
+        cuotasFinales = lista.isNotEmpty
+            ? lista
+            : List.generate(
+                n,
+                (i) => Cuota(
+                  numero: i + 1,
+                  fecha: '—',
+                  monto: n > 0 ? monto * (1 + tasa / 100) / n : 0,
+                  estado: EstadoCuota.pendiente,
+                ),
+              );
+
+        final todasPagadas =
+            cuotasFinales.isNotEmpty &&
+            cuotasFinales.every((c) => c.saldoPendiente <= 0.001);
+        final algunaVencida = cuotasFinales.any(
+          (c) => c.estado == EstadoCuota.vencida && c.saldoPendiente > 0.001,
+        );
+
+        if (estadoOriginal == 'cancelado') {
+          estadoNuevo = 'cancelado';
+        } else if (todasPagadas) {
+          estadoNuevo = 'finalizado';
+        } else if (algunaVencida) {
+          estadoNuevo = 'atrasado';
+        } else {
+          estadoNuevo = 'activo';
+        }
+        estadoActualizado[id] = estadoNuevo;
       }
-      estadoActualizado[id] = estadoNuevo;
 
       prestamos.add(
         Prestamo(
@@ -1344,7 +1357,9 @@ Future<void> _cargarDatosUsuarioIniciales() async {
               ? 'Quincenal'
               : 'Mensual',
           fecha: fecha(fila['fecha_emision']),
-          estado: estadoNuevo == 'finalizado'
+          estado: estadoNuevo == 'pendiente_contrato'
+              ? EstadoPrestamo.pendienteContrato
+              : estadoNuevo == 'finalizado'
               ? EstadoPrestamo.finalizado
               : estadoNuevo == 'cancelado'
               ? EstadoPrestamo.cancelado
@@ -1352,6 +1367,7 @@ Future<void> _cargarDatosUsuarioIniciales() async {
               ? EstadoPrestamo.atrasado
               : EstadoPrestamo.activo,
           cuotas: cuotasFinales,
+          numeroCuotas: n,
         ),
       );
     }
@@ -1376,6 +1392,7 @@ Future<void> _cargarDatosUsuarioIniciales() async {
 
     cargarCompromisosFirmados();
     cargarDeclaracionesFirmadas();
+    cargarContratosFirmados();
 
     // Persistir el estado calculado para que todas las pantallas y sesiones coincidan.
     for (final entry in estadoActualizado.entries) {
@@ -1545,9 +1562,7 @@ Future<void> _refrescarAvisosTelefono() async {
     prestamos: store.prestamos,
     recordatorios: store.recordatorios,
     diasAviso: adminStore.parametros.diasAvisoVencimiento,
-    nombresClientes: {
-      for (final c in store.clientes) c.id: c.nombre,
-    },
+    nombresClientes: {for (final c in store.clientes) c.id: c.nombre},
   );
 }
 
@@ -1585,10 +1600,26 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
     }
   }
 
+  static const _titulos = ['Inicio', 'Clientes', 'Préstamos', 'Calendario'];
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       key: _llave,
+      // El ícono ☰ queda arriba a la izquierda, del lado que se abre el cajón.
+      appBar: AppBar(
+        title: Text(
+          _titulos[index],
+          style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 18),
+        ),
+        centerTitle: true,
+        elevation: 0,
+        leading: IconButton(
+          tooltip: 'Menú',
+          icon: const Icon(Icons.menu),
+          onPressed: () => _llave.currentState?.openDrawer(),
+        ),
+      ),
       drawer: MenuLateral(irAPestana: (i) => setState(() => index = i)),
       body: ListenableBuilder(
         listenable: store,
@@ -1599,45 +1630,32 @@ class _ShellPageState extends State<ShellPage> with WidgetsBindingObserver {
           CobrosPage(enPestana: true),
         ][index],
       ),
-
       bottomNavigationBar: NavigationBar(
         selectedIndex: index,
         height: 68,
         indicatorColor: CrediColors.rosaSuave,
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        onDestinationSelected: (i) {
-          // La última opción abre el menú con todo lo demás.
-          if (i == 4) {
-            _llave.currentState?.openDrawer();
-          } else {
-            setState(() => index = i);
-          }
-        },
+        onDestinationSelected: (i) => setState(() => index = i),
         destinations: [
           NavigationDestination(
-            icon: Icon(Icons.home_outlined),
+            icon: const Icon(Icons.home_outlined),
             selectedIcon: Icon(Icons.home, color: CrediColors.vino),
             label: 'Inicio',
           ),
           NavigationDestination(
-            icon: Icon(Icons.people_outline),
+            icon: const Icon(Icons.people_outline),
             selectedIcon: Icon(Icons.people, color: CrediColors.vino),
             label: 'Clientes',
           ),
           NavigationDestination(
-            icon: Icon(Icons.credit_card_outlined),
+            icon: const Icon(Icons.credit_card_outlined),
             selectedIcon: Icon(Icons.credit_card, color: CrediColors.vino),
             label: 'Préstamos',
           ),
           NavigationDestination(
-            icon: Icon(Icons.calendar_month_outlined),
+            icon: const Icon(Icons.calendar_month_outlined),
             selectedIcon: Icon(Icons.calendar_month, color: CrediColors.vino),
             label: 'Calendario',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu),
-            selectedIcon: Icon(Icons.menu_open, color: CrediColors.vino),
-            label: 'Menú',
           ),
         ],
       ),
@@ -2511,13 +2529,6 @@ class _ClientesPageState extends State<ClientesPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
           children: [
-            const Center(
-              child: Text(
-                'Clientes',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(height: 12),
             TextField(
               onChanged: (v) => setState(() => q = v),
               decoration: const InputDecoration(
@@ -3000,7 +3011,7 @@ class _ClienteFormPageState extends State<ClienteFormPage> {
       if (utiles.length > cupoAlVolver && mounted) {
         aviso(
           context,
-          'Solo se guardan dos fotos: la cara y el dorso del documento.',
+          'Solo se guardan dos fotos: cara 1 y cara 2 del documento.',
         );
       }
       setState(() {
@@ -3016,11 +3027,11 @@ class _ClienteFormPageState extends State<ClienteFormPage> {
   String? _validarTelefono(String? valor) => errorCelular(valor);
 
   String? get _errorDeclaracionDescarga => errorListoParaDeclaracion(
-        nombre: nombre.text,
-        documento: dni.text,
-        tipoDocumento: _tipoDocumento,
-        direccion: direccion.text,
-      );
+    nombre: nombre.text,
+    documento: dni.text,
+    tipoDocumento: _tipoDocumento,
+    direccion: direccion.text,
+  );
 
   String? get _faltaDeclaracionAlta =>
       editando ? null : errorPdfDeclaracionParaAlta(_pdfDeclaracion);
@@ -3434,9 +3445,7 @@ class _ClienteFormPageState extends State<ClienteFormPage> {
               label: 'Nombres y apellidos',
               controller: nombre,
               readOnly: true,
-              hint: editando
-                  ? null
-                  : 'Se completa al consultar el documento',
+              hint: editando ? null : 'Se completa al consultar el documento',
               ayuda: editando
                   ? 'Como figura en el DNI'
                   : 'Sale del servicio de identidad; no se escribe a mano',
@@ -3551,12 +3560,12 @@ class _ClienteFormPageState extends State<ClienteFormPage> {
                         : _fotosYaGuardadas >= fotosDocumentoMaximo
                         ? 'Este cliente ya tiene las dos fotos del documento.'
                         : 'Puedes completar la cara que falte. No reemplaza las que ya estaban.')
-                  : 'Obligatorio. Una foto de la cara y otra del dorso.',
+                  : 'Obligatorio. Cara 1 y cara 2 del documento.',
               style: TextStyle(color: CrediColors.muted, height: 1.35),
             ),
             const SizedBox(height: 8),
             ..._fotos.asMap().entries.map((entrada) {
-              const caras = ['Cara frontal', 'Cara posterior'];
+              const caras = ['Cara 1', 'Cara 2'];
               final indice = _fotosYaGuardadas + entrada.key;
               final titulo = indice < caras.length
                   ? caras[indice]
@@ -3766,11 +3775,11 @@ class _BloqueDeclaracionClienteState extends State<_BloqueDeclaracionCliente> {
       RegExp(r'^\d{8}$').hasMatch(widget.cliente.dni) ? 'dni' : 'carnet';
 
   String? get _errorDescarga => errorListoParaDeclaracion(
-        nombre: widget.cliente.nombre,
-        documento: widget.cliente.dni,
-        tipoDocumento: _tipoDocumento,
-        direccion: widget.cliente.direccion,
-      );
+    nombre: widget.cliente.nombre,
+    documento: widget.cliente.dni,
+    tipoDocumento: _tipoDocumento,
+    direccion: widget.cliente.direccion,
+  );
 
   @override
   void initState() {
@@ -3865,7 +3874,8 @@ class _BloqueDeclaracionClienteState extends State<_BloqueDeclaracionCliente> {
 
   @override
   Widget build(BuildContext context) {
-    final firmada = _guardada?.tienePdf == true ||
+    final firmada =
+        _guardada?.tienePdf == true ||
         clienteTieneDeclaracion(widget.cliente.id);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -3884,15 +3894,11 @@ class _BloqueDeclaracionClienteState extends State<_BloqueDeclaracionCliente> {
                 children: [
                   Expanded(
                     child: Text(
-                      firmada
-                          ? 'PDF firmado cargado'
-                          : 'PDF firmado pendiente',
+                      firmada ? 'PDF firmado cargado' : 'PDF firmado pendiente',
                       style: const TextStyle(fontWeight: FontWeight.w800),
                     ),
                   ),
-                  ChipEstado(
-                    texto: firmada ? 'CARGADO' : 'PENDIENTE',
-                  ),
+                  ChipEstado(texto: firmada ? 'CARGADO' : 'PENDIENTE'),
                 ],
               ),
               const SizedBox(height: 6),
@@ -3999,9 +4005,7 @@ class _HistorialClientePageState extends State<HistorialClientePage>
   Future<void> _editarCliente() async {
     await Navigator.push(
       context,
-      MaterialPageRoute(
-        builder: (_) => ClienteFormPage(cliente: cliente),
-      ),
+      MaterialPageRoute(builder: (_) => ClienteFormPage(cliente: cliente)),
     );
     if (!mounted) return;
     setState(() {});
@@ -4041,18 +4045,12 @@ class _HistorialClientePageState extends State<HistorialClientePage>
                 fontSize: 12,
               ),
               tabs: const [
-                Tab(
-                  icon: Icon(Icons.badge_outlined),
-                  text: 'Datos',
-                ),
+                Tab(icon: Icon(Icons.badge_outlined), text: 'Datos'),
                 Tab(
                   icon: Icon(Icons.account_balance_wallet_outlined),
                   text: 'Préstamos',
                 ),
-                Tab(
-                  icon: Icon(Icons.receipt_long_outlined),
-                  text: 'Historial',
-                ),
+                Tab(icon: Icon(Icons.receipt_long_outlined), text: 'Historial'),
               ],
             ),
           ),
@@ -4152,9 +4150,7 @@ class _HistorialClientePageState extends State<HistorialClientePage>
                       etiquetaDocumento(c.dni),
                     ),
                   ),
-                  Expanded(
-                    child: _celdaDatoCliente('Teléfono', c.telefono),
-                  ),
+                  Expanded(child: _celdaDatoCliente('Teléfono', c.telefono)),
                 ],
               ),
               const SizedBox(height: 4),
@@ -4340,9 +4336,7 @@ class _HistorialClientePageState extends State<HistorialClientePage>
 
   Widget _tabHistorialPagosCliente(Cliente c) {
     final movimientos = _pagosDelCliente(c);
-    final prestamos = {
-      for (final p in store.prestamosDe(c.id)) p.id: p,
-    };
+    final prestamos = {for (final p in store.prestamosDe(c.id)) p.id: p};
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
       children: [
@@ -4364,8 +4358,9 @@ class _HistorialClientePageState extends State<HistorialClientePage>
           ),
         if (movimientos.isNotEmpty) const SizedBox(height: 10),
         ...movimientos.map((pago) {
-          final prestamo =
-              pago.prestamoId == null ? null : prestamos[pago.prestamoId];
+          final prestamo = pago.prestamoId == null
+              ? null
+              : prestamos[pago.prestamoId];
           final retraso = _pagoFueConRetraso(pago, prestamo);
           final etiqueta = retraso == null
               ? 'NO COMPARABLE'
@@ -4569,6 +4564,8 @@ class _PrestamosPageState extends State<PrestamosPage> {
           etiquetaEstado(p.estado).toLowerCase().contains(q.toLowerCase());
       final okEstado =
           filtro == 'Todos' ||
+          (filtro == 'Incompletos' &&
+              p.estado == EstadoPrestamo.pendienteContrato) ||
           (filtro == 'Activos' && p.estado == EstadoPrestamo.activo) ||
           (filtro == 'Atrasados' && p.estado == EstadoPrestamo.atrasado) ||
           (filtro == 'Cancelados' && p.estado == EstadoPrestamo.cancelado) ||
@@ -4588,13 +4585,6 @@ class _PrestamosPageState extends State<PrestamosPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 80),
           children: [
-            const Center(
-              child: Text(
-                'Préstamos',
-                style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
-              ),
-            ),
-            const SizedBox(height: 12),
             TextField(
               onChanged: (v) => setState(() => q = v),
               decoration: const InputDecoration(
@@ -4608,6 +4598,7 @@ class _PrestamosPageState extends State<PrestamosPage> {
               children:
                   [
                     'Todos',
+                    'Incompletos',
                     'Activos',
                     'Atrasados',
                     'Cancelados',
@@ -4697,6 +4688,8 @@ class _PrestamosPageState extends State<PrestamosPage> {
                         : null,
                     franja: p.estado == EstadoPrestamo.atrasado
                         ? rojoAlerta
+                        : p.estado == EstadoPrestamo.pendienteContrato
+                        ? CrediColors.ambar
                         : ordenDelPrestamo(store.prestamos, p) == 2
                         ? CrediColors.ambar
                         : p.estado == EstadoPrestamo.activo
@@ -4898,6 +4891,84 @@ class _SelectorFotoState extends State<SelectorFoto> {
   }
 }
 
+/// Comprobante de pago (Yape o efectivo): solo se habilita con contrato subido.
+class _YapeTrasContrato extends StatefulWidget {
+  const _YapeTrasContrato({
+    required this.prestamo,
+    required this.marcaPagos,
+  });
+
+  final Prestamo prestamo;
+  final int marcaPagos;
+
+  @override
+  State<_YapeTrasContrato> createState() => _YapeTrasContratoState();
+}
+
+class _YapeTrasContratoState extends State<_YapeTrasContrato> {
+  Uint8List? _foto;
+  bool _subiendo = false;
+  int _marcaLocal = 0;
+
+  int get _marca => widget.marcaPagos + _marcaLocal;
+
+  Future<void> _alElegir(Uint8List? bytes) async {
+    if (bytes == null || _subiendo) return;
+    setState(() {
+      _foto = bytes;
+      _subiendo = true;
+    });
+    try {
+      await guardarComprobante(prestamoId: widget.prestamo.id, bytes: bytes);
+      if (!mounted) return;
+      setState(() {
+        _marcaLocal++;
+        _foto = null;
+        _subiendo = false;
+      });
+      aviso(context, 'El comprobante de pago quedó guardado.');
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _subiendo = false);
+      aviso(
+        context,
+        'No se pudo subir la foto. Revisa tu internet e inténtalo de nuevo.',
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<Set<String>>(
+      valueListenable: prestamosConContrato,
+      builder: (context, ids, _) {
+        final conContrato =
+            ids.contains(widget.prestamo.id) &&
+            widget.prestamo.estado != EstadoPrestamo.pendienteContrato;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SelectorFoto(
+              titulo: 'Comprobante de pago (opcional)',
+              ayuda: conContrato
+                  ? 'Yape, voucher o foto del efectivo al entregar. Si no la tienes, el préstamo igual sigue.'
+                  : 'Primero sube el contrato firmado (PDF o Word). Luego se habilita el comprobante.',
+              foto: _foto,
+              bloqueado: !conContrato || _subiendo,
+              onCambio: _alElegir,
+            ),
+            const SizedBox(height: 8),
+            _ComprobantesPrestamo(
+              prestamo: widget.prestamo,
+              marca: _marca,
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class _ComprobantesPrestamo extends StatefulWidget {
   const _ComprobantesPrestamo({required this.prestamo, required this.marca});
 
@@ -4933,7 +5004,7 @@ class _ComprobantesPrestamoState extends State<_ComprobantesPrestamo> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Fotos del pago',
+              'Comprobantes de pago',
               style: TextStyle(fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 8),
@@ -5006,7 +5077,6 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
   Timer? _relojHora;
   bool _guardando = false;
   bool _intento = false;
-  Uint8List? _foto;
 
   // El error aparece mientras se escribe, o de golpe al tocar «Registrar».
   String? get _errCliente =>
@@ -5014,6 +5084,16 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
           (clienteId == null || !store.clientes.any((c) => c.id == clienteId))
       ? 'Elige a qué cliente le prestas'
       : null;
+
+  String? get _errorContratoDescarga {
+    if (clienteId == null || !store.clientes.any((c) => c.id == clienteId)) {
+      return 'Elige primero al cliente';
+    }
+    if (_letras.isEmpty) {
+      return 'Completa monto, interés y cuotas para armar el contrato';
+    }
+    return null;
+  }
 
   String? get _errMonto => (_intento || monto.text.isNotEmpty)
       ? errorMontoPrestamo(monto.text, _maximoNuevo)
@@ -5041,11 +5121,11 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
         errorLimitePrestamos(store.prestamos, id);
   }
 
-  /// Si ya tiene uno vigente, el nuevo será el segundo.
+  /// Si ya tiene uno en curso o incompleto, el nuevo será el segundo.
   bool get _seraSegundo {
     final id = clienteId;
     if (id == null || !store.clientes.any((c) => c.id == id)) return false;
-    return prestamosVigentesDe(store.prestamos, id).length ==
+    return prestamosQueOcupanCupoDe(store.prestamos, id).length ==
         maximoPrestamosPorCliente - 1;
   }
 
@@ -5137,6 +5217,51 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
     }
   }
 
+  Future<void> _descargarContrato() async {
+    final error = _errorContratoDescarga;
+    if (error != null) {
+      aviso(context, error);
+      return;
+    }
+    final cliente = store.clientes.firstWhere((c) => c.id == clienteId);
+    final letras = _letras;
+    try {
+      final meta = Supabase.instance.client.auth.currentUser?.userMetadata;
+      final bytes = await generarDocxContratoPrestamo(
+        prestamistaNombre: store.nombre.trim().isEmpty
+            ? 'Prestamista'
+            : store.nombre.trim(),
+        prestamistaDni: (meta?['dni'] ?? meta?['documento'] ?? '').toString(),
+        prestamistaDomicilio:
+            (meta?['direccion'] ?? meta?['domicilio'] ?? '').toString(),
+        prestamistaTelefono: store.telefono,
+        clienteNombre: cliente.nombre,
+        clienteDni: cliente.dni,
+        clienteDomicilio: cliente.direccion,
+        clienteTelefono: cliente.telefono,
+        monto: double.parse(monto.text.trim().replaceAll(',', '.')),
+        tasa: double.parse(tasa.text.trim().replaceAll(',', '.')),
+        frecuencia: frecuencia,
+        numeroCuotas: letras.length,
+        emision: fechaEmision,
+        primeraCuota: letras.first.fecha,
+        ultimaCuota: letras.last.fecha,
+      );
+      final abierto = await abrirDocx(
+        bytes,
+        nombre: 'CrediAPP-contrato-prestamo.docx',
+      );
+      if (!mounted) return;
+      if (!abierto) {
+        aviso(context, 'No se pudo abrir Word en este teléfono.');
+      }
+    } catch (_) {
+      if (mounted) {
+        aviso(context, 'No se pudo armar el contrato. Revisa los datos.');
+      }
+    }
+  }
+
   Future<void> _elegirHora() async {
     final elegida = await showTimePicker(
       context: context,
@@ -5223,13 +5348,13 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
     }
     final confirmar = await confirmarOperacion(
       context,
-      titulo: 'Confirmar préstamo',
+      titulo: 'Guardar borrador',
       mensaje:
-          '${_seraSegundo ? '⚠ Atención: este será el SEGUNDO préstamo vigente de ${cliente.nombre} y el último que se le puede dar.\n\n' : ''}'
-          'Vas a prestar ${soles(m)} a ${cliente.nombre}.\n'
-          '$n cuotas ${frecuencia.toLowerCase()} de ${soles(letras.first.monto)}.\n'
-          'Total a devolver ${soles(totalADevolver(letras))}. Emisión $_fechaTexto.',
-      boton: 'Registrar',
+          '${_seraSegundo ? '⚠ Atención: este será el SEGUNDO cupo de ${cliente.nombre} (el máximo es 2).\n\n' : ''}'
+          'Se guardará un borrador de ${soles(m)} para ${cliente.nombre}.\n'
+          'Las $n cuotas ${frecuencia.toLowerCase()} se crean recién cuando subas el contrato firmado (PDF o Word).\n'
+          'Emisión $_fechaTexto.',
+      boton: 'Guardar borrador',
     );
     if (!confirmar || !mounted) return;
 
@@ -5247,7 +5372,7 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
             'tasa_interes': t,
             'numero_cuotas': n,
             'frecuencia_pago': frecuencia.toLowerCase(),
-            'estado_prestamo': 'activo',
+            'estado_prestamo': 'pendiente_contrato',
           })
           .select('id')
           .single();
@@ -5262,50 +5387,7 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
         numeroAsignado = n['numero_prestamo']?.toString();
       } catch (_) {}
 
-      final filasCuotas = [
-        for (final letra in letras)
-          {
-            'usuario_id': usuario.id,
-            'prestamo_id': prestamoId,
-            'numero_cuota': letra.numero,
-            'fecha_vencimiento': _fechaSql(letra.fecha),
-            'monto_programado': letra.monto,
-            'estado_cuota': 'pendiente',
-          },
-      ];
-      final filasCuotasGuardadas = await db
-          .from('cuotas')
-          .insert(filasCuotas)
-          .select('id, numero_cuota');
-
-      final idCuotaPorNumero = <int, String>{
-        for (final fila in (filasCuotasGuardadas as List))
-          (fila['numero_cuota'] as num).toInt(): fila['id'].toString(),
-      };
-
-      final cuotasLocales = [
-        for (final letra in letras)
-          Cuota(
-            id: idCuotaPorNumero[letra.numero],
-            numero: letra.numero,
-            fecha: fechaHoraTexto(letra.fecha),
-            monto: letra.monto,
-            estado: EstadoCuota.pendiente,
-          ),
-      ];
-      final foto = _foto;
-      if (foto != null) {
-        try {
-          await guardarComprobante(prestamoId: prestamoId, bytes: foto);
-        } catch (_) {
-          if (mounted) {
-            aviso(
-              context,
-              'El préstamo quedó guardado, pero la foto del pago no se pudo subir.',
-            );
-          }
-        }
-      }
+      // Sin cuotas todavía: el préstamo queda incompleto hasta el contrato.
       final p = store.registrarPrestamo(
         clienteId: clienteId!,
         monto: m,
@@ -5315,16 +5397,18 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
         fecha: _fechaTexto,
         id: prestamoId,
         codigo: numeroAsignado,
-        cuotasGeneradas: cuotasLocales,
+        cuotasGeneradas: const [],
+        estado: EstadoPrestamo.pendienteContrato,
       );
       if (!mounted) return;
-      final firmarAhora = await showDialog<bool>(
+      final subirAhora = await showDialog<bool>(
         context: context,
         barrierDismissible: false,
         builder: (c) => AlertDialog(
-          title: Text('Préstamo #${p.codigo} registrado'),
+          title: Text('Borrador #${p.codigo} guardado'),
           content: const Text(
-            'Falta el compromiso de pago. El cliente puede firmarlo ahora con el dedo, o puedes imprimirlo para que lo firme en papel.',
+            'El préstamo aún no está activo. Adjunta el contrato firmado '
+            '(PDF o Word) para generar las cuotas.',
           ),
           actions: [
             TextButton(
@@ -5333,7 +5417,7 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Firmar o imprimir'),
+              child: const Text('Adjuntar contrato firmado'),
             ),
           ],
         ),
@@ -5343,13 +5427,15 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
       nav.pushReplacement(
         MaterialPageRoute(builder: (_) => DetallePrestamoPage(prestamo: p)),
       );
-      if (firmarAhora == true) {
+      if (subirAhora == true) {
         nav.push(
-          MaterialPageRoute(builder: (_) => CompromisoPage(prestamo: p)),
+          MaterialPageRoute(
+            builder: (_) => ContratoPrestamoPage(prestamo: p),
+          ),
         );
       }
     } catch (e) {
-      // Si falló el guardado de cuotas, se intenta revertir el préstamo para no dejarlo incompleto.
+      // Si falló el alta, se intenta revertir el borrador.
       if (prestamoId != null) {
         try {
           await Supabase.instance.client
@@ -5390,233 +5476,283 @@ class _NuevoPrestamoPageState extends State<NuevoPrestamoPage> {
       listenable: clientesConDeclaracion,
       builder: (context, _) {
         return Scaffold(
-      appBar: barra('Nuevo préstamo'),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          const Text('Cliente', style: TextStyle(fontWeight: FontWeight.w600)),
-          const SizedBox(height: 8),
-          if (store.clientes.isEmpty)
-            Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text(
-                'Primero registra un cliente en la pestaña Clientes. Sin cliente no se puede crear el préstamo.',
-                style: TextStyle(color: CrediColors.muted, height: 1.35),
-              ),
-            )
-          else
-            DropdownButtonFormField<String>(
-              isExpanded: true,
-              value: clienteId,
-              hint: const Text('Elige un cliente'),
-              decoration: InputDecoration(errorText: _errCliente),
-              items: store.clientes
-                  .map(
-                    (c) => DropdownMenuItem(
-                      value: c.id,
-                      child: Text(c.nombre, overflow: TextOverflow.ellipsis),
-                    ),
-                  )
-                  .toList(),
-              onChanged: _guardando
-                  ? null
-                  : (v) => setState(() => clienteId = v),
-            ),
-          if (_errLimite != null)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: CrediColors.rojoSuave,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: CrediColors.rojo),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.block, color: CrediColors.rojo),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      _errLimite!,
-                      style: const TextStyle(height: 1.35),
-                    ),
-                  ),
-                ],
-              ),
-            )
-          else if (_seraSegundo)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: CrediColors.ambarSuave,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(color: CrediColors.ambar),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.warning_amber_rounded, color: CrediColors.ambar),
-                  const SizedBox(width: 10),
-                  const Expanded(
-                    child: Text(
-                      'Este cliente ya tiene un préstamo vigente. Este sería su SEGUNDO préstamo y el último que se le puede dar hasta que termine de pagar uno.',
-                      style: TextStyle(height: 1.35),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          if (_clienteMoroso)
-            Container(
-              margin: const EdgeInsets.only(top: 10),
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: CrediColors.rojoSuave,
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(Icons.warning_amber_rounded, color: CrediColors.vino),
-                  SizedBox(width: 10),
-                  Expanded(
-                    child: Text(
-                      'Este cliente tiene una cuota vencida sin pagar. Cobra esa primero para poder prestarle de nuevo. Si estuviera al día, podría tener hasta 2 préstamos a la vez.',
-                      style: TextStyle(height: 1.35),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          const SizedBox(height: 14),
-          Campo(
-            label: 'Monto a prestar',
-            controller: monto,
-            keyboard: const TextInputType.numberWithOptions(decimal: true),
-            suffix: 'S/',
-            hint: 'Ej. 1000',
-            error: _errMonto,
-            ayuda:
-                'Hasta ${soles(_maximoNuevo)} por préstamo. Puedes crear otro después.',
-            inputFormatters: [
-              _LimiteNumericoFormatter(maximo: _maximoNuevo, decimales: 2),
-            ],
-          ),
-          Campo(
-            label: 'Interés del plazo completo',
-            controller: tasa,
-            keyboard: const TextInputType.numberWithOptions(decimal: true),
-            suffix: '%',
-            hint: 'Ej. 20',
-            error: _errTasa,
-            ayuda:
-                'No es por semana. S/ 1,000 al 20 % devuelven S/ 1,200 en total. Máximo ${adminStore.parametros.tasaMaxima} %.',
-            inputFormatters: [
-              _LimiteNumericoFormatter(
-                maximo: adminStore.parametros.tasaMaxima,
-                decimales: 2,
-              ),
-            ],
-          ),
-          const Text(
-            'Frecuencia de pago',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          DropdownButtonFormField<String>(
-            isExpanded: true,
-            value: frecuencia,
-            items: const [
-              'Diaria',
-              'Semanal',
-              'Quincenal',
-              'Mensual',
-            ].map((f) => DropdownMenuItem(value: f, child: Text(f))).toList(),
-            onChanged: _guardando
-                ? null
-                : (v) {
-                    if (v != null) setState(() => frecuencia = v);
-                  },
-          ),
-          const SizedBox(height: 14),
-          Campo(
-            label: 'Número de cuotas',
-            controller: cuotas,
-            keyboard: TextInputType.number,
-            hint: 'Ej. 4',
-            error: _errCuotas,
-            ayuda: textoAyudaCuotas(
-              frecuencia,
-              adminStore.parametros.cuotasMaximas,
-            ),
-            inputFormatters: [
-              FilteringTextInputFormatter.digitsOnly,
-              LengthLimitingTextInputFormatter(2),
-            ],
-          ),
-          const Text(
-            'Fecha y hora de entrega',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
-          const SizedBox(height: 8),
-          Row(
+          appBar: barra('Nuevo préstamo'),
+          body: ListView(
+            padding: const EdgeInsets.all(20),
             children: [
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _guardando ? null : _elegirFecha,
-                  icon: const Icon(Icons.calendar_today),
-                  label: Text(fechaTexto(fechaEmision)),
+              const Text(
+                'Cliente',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              if (store.clientes.isEmpty)
+                Padding(
+                  padding: EdgeInsets.only(bottom: 12),
+                  child: Text(
+                    'Primero registra un cliente en la pestaña Clientes. Sin cliente no se puede crear el préstamo.',
+                    style: TextStyle(color: CrediColors.muted, height: 1.35),
+                  ),
+                )
+              else
+                DropdownButtonFormField<String>(
+                  isExpanded: true,
+                  value: clienteId,
+                  hint: const Text('Elige un cliente'),
+                  decoration: InputDecoration(errorText: _errCliente),
+                  items: store.clientes
+                      .map(
+                        (c) => DropdownMenuItem(
+                          value: c.id,
+                          child: Text(
+                            c.nombre,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: _guardando
+                      ? null
+                      : (v) => setState(() => clienteId = v),
+                ),
+              if (_errLimite != null)
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: CrediColors.rojoSuave,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CrediColors.rojo),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.block, color: CrediColors.rojo),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          _errLimite!,
+                          style: const TextStyle(height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              else if (_seraSegundo)
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: CrediColors.ambarSuave,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: CrediColors.ambar),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: CrediColors.ambar,
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          'Este cliente ya tiene un préstamo vigente. Este sería su SEGUNDO préstamo y el último que se le puede dar hasta que termine de pagar uno.',
+                          style: TextStyle(height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              if (_clienteMoroso)
+                Container(
+                  margin: const EdgeInsets.only(top: 10),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: CrediColors.rojoSuave,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        Icons.warning_amber_rounded,
+                        color: CrediColors.vino,
+                      ),
+                      SizedBox(width: 10),
+                      Expanded(
+                        child: Text(
+                          'Este cliente tiene una cuota vencida sin pagar. Cobra esa primero para poder prestarle de nuevo. Si estuviera al día, podría tener hasta 2 préstamos a la vez.',
+                          style: TextStyle(height: 1.35),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: 14),
+              Campo(
+                label: 'Monto a prestar',
+                controller: monto,
+                keyboard: const TextInputType.numberWithOptions(decimal: true),
+                suffix: 'S/',
+                hint: 'Ej. 1000',
+                error: _errMonto,
+                ayuda:
+                    'Hasta ${soles(_maximoNuevo)} por préstamo. Puedes crear otro después.',
+                inputFormatters: [
+                  _LimiteNumericoFormatter(maximo: _maximoNuevo, decimales: 2),
+                ],
+              ),
+              Campo(
+                label: 'Interés del plazo completo',
+                controller: tasa,
+                keyboard: const TextInputType.numberWithOptions(decimal: true),
+                suffix: '%',
+                hint: 'Ej. 20',
+                error: _errTasa,
+                ayuda:
+                    'No es por semana. S/ 1,000 al 20 % devuelven S/ 1,200 en total. Máximo ${adminStore.parametros.tasaMaxima} %.',
+                inputFormatters: [
+                  _LimiteNumericoFormatter(
+                    maximo: adminStore.parametros.tasaMaxima,
+                    decimales: 2,
+                  ),
+                ],
+              ),
+              const Text(
+                'Frecuencia de pago',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              DropdownButtonFormField<String>(
+                isExpanded: true,
+                value: frecuencia,
+                items: const ['Diaria', 'Semanal', 'Quincenal', 'Mensual']
+                    .map((f) => DropdownMenuItem(value: f, child: Text(f)))
+                    .toList(),
+                onChanged: _guardando
+                    ? null
+                    : (v) {
+                        if (v != null) setState(() => frecuencia = v);
+                      },
+              ),
+              const SizedBox(height: 14),
+              Campo(
+                label: 'Número de cuotas',
+                controller: cuotas,
+                keyboard: TextInputType.number,
+                hint: 'Ej. 4',
+                error: _errCuotas,
+                ayuda: textoAyudaCuotas(
+                  frecuencia,
+                  adminStore.parametros.cuotasMaximas,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.digitsOnly,
+                  LengthLimitingTextInputFormatter(2),
+                ],
+              ),
+              const Text(
+                'Fecha y hora de entrega',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _guardando ? null : _elegirFecha,
+                      icon: const Icon(Icons.calendar_today),
+                      label: Text(fechaTexto(fechaEmision)),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: _guardando ? null : _elegirHora,
+                      icon: const Icon(Icons.schedule),
+                      label: Text(
+                        '${fechaEmision.hour.toString().padLeft(2, '0')}:${fechaEmision.minute.toString().padLeft(2, '0')}',
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Si no cambias la hora, queda la del momento en que toques Registrar.',
+                  style: TextStyle(color: CrediColors.muted, fontSize: 12),
                 ),
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: OutlinedButton.icon(
-                  onPressed: _guardando ? null : _elegirHora,
-                  icon: const Icon(Icons.schedule),
-                  label: Text(
-                    '${fechaEmision.hour.toString().padLeft(2, '0')}:${fechaEmision.minute.toString().padLeft(2, '0')}',
+              const SizedBox(height: 16),
+              _ResumenFechas(
+                letras: _letras,
+                frecuencia: frecuencia,
+                fechaTexto: _fechaTexto,
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Contrato privado de préstamo',
+                style: TextStyle(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Descarga el contrato con los datos del préstamo. '
+                'Después de guardar el borrador, en el detalle podrás '
+                'adjuntar el contrato firmado (PDF o Word) para activarlo.',
+                style: TextStyle(
+                  color: CrediColors.muted,
+                  height: 1.35,
+                  fontSize: 12,
+                ),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _guardando
+                    ? null
+                    : (_errorContratoDescarga == null
+                          ? _descargarContrato
+                          : () => aviso(context, _errorContratoDescarga!)),
+                icon: const Icon(Icons.description_outlined),
+                label: const Text('Descargar contrato privado'),
+              ),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _guardando
+                    ? null
+                    : () => aviso(
+                        context,
+                        'Primero guarda el borrador. Luego, en el detalle del '
+                        'préstamo, usa «Adjuntar contrato firmado».',
+                      ),
+                icon: const Icon(Icons.upload_file_outlined),
+                label: const Text('Adjuntar contrato firmado'),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 4),
+                child: Text(
+                  'La carga del contrato firmado se habilita al guardar el borrador.',
+                  style: TextStyle(
+                    color: CrediColors.muted,
+                    fontSize: 12,
+                    height: 1.3,
                   ),
                 ),
               ),
+              const SizedBox(height: 16),
+              BotonVino(
+                texto: _guardando
+                    ? 'Guardando...'
+                    : _clienteMoroso
+                    ? 'Primero cobra la cuota vencida'
+                    : 'Guardar borrador',
+                onPressed:
+                    _guardando || store.clientes.isEmpty || _clienteMoroso
+                    ? null
+                    : _registrar,
+              ),
             ],
           ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text(
-              'Si no cambias la hora, queda la del momento en que toques Registrar.',
-              style: TextStyle(color: CrediColors.muted, fontSize: 12),
-            ),
-          ),
-          const SizedBox(height: 16),
-          SelectorFoto(
-            titulo: 'Foto del pago (opcional)',
-            ayuda:
-                'Captura de Yape o foto de cuando entregaste el dinero. Si no la tienes, el préstamo igual se guarda.',
-            foto: _foto,
-            bloqueado: _guardando,
-            onCambio: (bytes) => setState(() => _foto = bytes),
-          ),
-          const SizedBox(height: 16),
-          _ResumenFechas(
-            letras: _letras,
-            frecuencia: frecuencia,
-            fechaTexto: _fechaTexto,
-          ),
-          const SizedBox(height: 16),
-          BotonVino(
-            texto: _guardando
-                ? 'Guardando...'
-                : _clienteMoroso
-                ? 'Primero cobra la cuota vencida'
-                : 'Registrar préstamo',
-            onPressed: _guardando || store.clientes.isEmpty || _clienteMoroso
-                ? null
-                : _registrar,
-          ),
-        ],
-      ),
         );
       },
     );
@@ -5937,7 +6073,8 @@ class DetallePrestamoPage extends StatelessWidget {
                     ),
                     if ((actual.estado == EstadoPrestamo.activo ||
                             actual.estado == EstadoPrestamo.atrasado) &&
-                        siguiente != null) ...[
+                        siguiente != null &&
+                        actual.estado != EstadoPrestamo.pendienteContrato) ...[
                       const SizedBox(height: 12),
                       Container(
                         width: double.infinity,
@@ -5970,6 +6107,20 @@ class DetallePrestamoPage extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 14),
+              TarjetaContratoPrestamo(prestamo: actual),
+              const SizedBox(height: 8),
+              _YapeTrasContrato(
+                prestamo: actual,
+                marcaPagos: actual.cuotas.fold<int>(
+                  0,
+                  (suma, c) => suma + (c.montoPagado * 100).round(),
+                ),
+              ),
+              if (actual.estado != EstadoPrestamo.pendienteContrato) ...[
+                const SizedBox(height: 8),
+                TarjetaCompromiso(prestamo: actual),
+              ],
+              const SizedBox(height: 14),
               Row(
                 children: [
                   const Expanded(
@@ -5982,7 +6133,9 @@ class DetallePrestamoPage extends StatelessWidget {
                     ),
                   ),
                   Text(
-                    '${actual.cuotas.length} letras',
+                    actual.estado == EstadoPrestamo.pendienteContrato
+                        ? '${actual.numeroCuotas} letras (al activar)'
+                        : '${actual.cuotas.length} letras',
                     style: TextStyle(
                       color: CrediColors.muted,
                       fontSize: 12,
@@ -5992,14 +6145,15 @@ class DetallePrestamoPage extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              _ComprobantesPrestamo(
-                prestamo: actual,
-                marca: actual.cuotas.fold<int>(
-                  0,
-                  (suma, c) => suma + (c.montoPagado * 100).round(),
-                ),
-              ),
-              if (actual.cuotas.isEmpty)
+              if (actual.estado == EstadoPrestamo.pendienteContrato)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Todavía no hay cuotas: el préstamo se activa cuando subas el contrato firmado (PDF o Word).',
+                    style: TextStyle(color: CrediColors.muted, height: 1.35),
+                  ),
+                )
+              else if (actual.cuotas.isEmpty)
                 Text(
                   'Este préstamo aún no tiene cuotas cargadas.',
                   style: TextStyle(color: CrediColors.muted),
@@ -6061,7 +6215,12 @@ class DetallePrestamoPage extends StatelessWidget {
                 );
               }),
               const SizedBox(height: 10),
-              if (actual.saldo > 0.001)
+              if (actual.estado == EstadoPrestamo.pendienteContrato)
+                const Align(
+                  alignment: Alignment.centerLeft,
+                  child: ChipEstado(texto: 'INCOMPLETO'),
+                )
+              else if (actual.saldo > 0.001)
                 BotonVino(
                   texto: 'Registrar pago',
                   onPressed: () async {
@@ -6090,7 +6249,8 @@ class DetallePrestamoPage extends StatelessWidget {
                 child: const Text('Registrar observación'),
               ),
               if (actual.estado == EstadoPrestamo.activo ||
-                  actual.estado == EstadoPrestamo.atrasado) ...[
+                  actual.estado == EstadoPrestamo.atrasado ||
+                  actual.estado == EstadoPrestamo.pendienteContrato) ...[
                 const SizedBox(height: 8),
                 _TacharPrestamo(prestamo: actual),
               ],
@@ -8279,7 +8439,10 @@ class _CobrosPageState extends State<CobrosPage> {
     return mapa;
   }
 
-  double _montoDia(List<MapEntry<Prestamo, Cuota>> items, {bool soloSaldo = true}) {
+  double _montoDia(
+    List<MapEntry<Prestamo, Cuota>> items, {
+    bool soloSaldo = true,
+  }) {
     var total = 0.0;
     for (final e in items) {
       total += soloSaldo ? e.value.saldoPendiente : e.value.monto;
@@ -8334,14 +8497,18 @@ class _CobrosPageState extends State<CobrosPage> {
           0,
           (s, items) => s + _montoDia(items),
         );
-        final letrasMes = porDia.values.fold<int>(0, (s, items) => s + items.length);
+        final letrasMes = porDia.values.fold<int>(
+          0,
+          (s, items) => s + items.length,
+        );
         final delDiaPendientes = delDia
             .where((e) => e.value.saldoPendiente > 0.001)
             .toList();
         final totalDia = _montoDia(delDiaPendientes);
 
         return Scaffold(
-          appBar: barra('Calendario', atras: !widget.enPestana),
+          // En la pestaña del shell el Menú ya está arriba a la izquierda.
+          appBar: widget.enPestana ? null : barra('Calendario', atras: true),
           body: ListView(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
             children: [
@@ -8490,8 +8657,7 @@ class _CobrosPageState extends State<CobrosPage> {
                                             10,
                                           ),
                                           side: BorderSide(
-                                            color:
-                                                borde ?? Colors.transparent,
+                                            color: borde ?? Colors.transparent,
                                             width: seleccionado ? 1.5 : 1,
                                           ),
                                         ),
@@ -8655,9 +8821,7 @@ class _CobrosPageState extends State<CobrosPage> {
                             crossAxisAlignment: CrossAxisAlignment.end,
                             children: [
                               Text(
-                                soles(
-                                  pagada ? c.monto : c.saldoPendiente,
-                                ),
+                                soles(pagada ? c.monto : c.saldoPendiente),
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w800,
                                 ),
@@ -8691,10 +8855,7 @@ class _CobrosPageState extends State<CobrosPage> {
           ),
         ),
         const SizedBox(width: 4),
-        Text(
-          texto,
-          style: TextStyle(color: CrediColors.muted, fontSize: 11),
-        ),
+        Text(texto, style: TextStyle(color: CrediColors.muted, fontSize: 11)),
       ],
     );
   }
@@ -8849,10 +9010,7 @@ class ResumenPage extends StatelessWidget {
                         i.cuotasVencidasPendientes.toDouble(),
                       ),
                       ('Clientes en mora', i.clientesEnMora.toDouble()),
-                      (
-                        'Letras a tiempo',
-                        i.letrasPagadasATiempo.toDouble(),
-                      ),
+                      ('Letras a tiempo', i.letrasPagadasATiempo.toDouble()),
                       (
                         'Letras con retraso',
                         i.letrasPagadasConRetraso.toDouble(),

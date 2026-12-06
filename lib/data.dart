@@ -1,6 +1,12 @@
 import 'package:flutter/material.dart';
 
-enum EstadoPrestamo { activo, atrasado, cancelado, finalizado }
+enum EstadoPrestamo {
+  pendienteContrato,
+  activo,
+  atrasado,
+  cancelado,
+  finalizado,
+}
 
 enum EstadoCuota { pendiente, pagada, vencida }
 
@@ -87,8 +93,11 @@ class Prestamo {
     required this.fecha,
     required this.estado,
     required this.cuotas,
+    int? numeroCuotas,
     List<String>? observaciones,
-  }) : observaciones = observaciones ?? [];
+  }) : numeroCuotas = numeroCuotas ??
+           (cuotas.isEmpty ? 0 : cuotas.length),
+       observaciones = observaciones ?? [];
 
   final String id;
   final String codigo;
@@ -99,6 +108,10 @@ class Prestamo {
   final String fecha;
   EstadoPrestamo estado;
   final List<Cuota> cuotas;
+
+  /// Cantidad de letras previstas. Sirve cuando el préstamo aún no tiene cuotas
+  /// (pendiente de contrato) y después de activarlo coincide con [cuotas].length.
+  final int numeroCuotas;
   final List<String> observaciones;
 
   double get saldo => cuotas.fold<double>(0, (s, c) => s + c.saldoPendiente);
@@ -135,7 +148,8 @@ List<VencimientoPrestamo> vencimientosPorPrestamo(
   final lista = <VencimientoPrestamo>[];
   for (final prestamo in prestamos) {
     if (prestamo.estado == EstadoPrestamo.cancelado ||
-        prestamo.estado == EstadoPrestamo.finalizado) {
+        prestamo.estado == EstadoPrestamo.finalizado ||
+        prestamo.estado == EstadoPrestamo.pendienteContrato) {
       continue;
     }
     final cuota = cuotaEnTurno(prestamo);
@@ -442,11 +456,19 @@ class AppStore extends ChangeNotifier {
 
   String estadoCliente(Cliente c) {
     final lista = prestamosDe(c.id);
-    if (lista.any((p) => p.estado == EstadoPrestamo.atrasado))
+    if (lista.any((p) => p.estado == EstadoPrestamo.atrasado)) {
       return 'ATRASADO';
+    }
     if (lista.any((p) => p.estado == EstadoPrestamo.activo)) return 'ACTIVO';
+    if (lista.any((p) => p.estado == EstadoPrestamo.pendienteContrato)) {
+      return 'INCOMPLETO';
+    }
     if (lista.isEmpty ||
-        lista.every((p) => p.estado == EstadoPrestamo.cancelado)) {
+        lista.every(
+          (p) =>
+              p.estado == EstadoPrestamo.cancelado ||
+              p.estado == EstadoPrestamo.finalizado,
+        )) {
       return 'SIN PRÉST.';
     }
     return 'ACTIVO';
@@ -595,19 +617,21 @@ class AppStore extends ChangeNotifier {
     String? id,
     String? codigo,
     List<Cuota>? cuotasGeneradas,
+    EstadoPrestamo estado = EstadoPrestamo.activo,
   }) {
-    final cuota = (monto * (1 + tasa / 100)) / nCuotas;
-    final cuotas =
-        cuotasGeneradas ??
-        List.generate(
-          nCuotas,
-          (i) => Cuota(
-            numero: i + 1,
-            fecha: 'C${i + 1}',
-            monto: double.parse(cuota.toStringAsFixed(2)),
-            estado: EstadoCuota.pendiente,
-          ),
-        );
+    final cuota = nCuotas > 0 ? (monto * (1 + tasa / 100)) / nCuotas : 0.0;
+    final cuotas = cuotasGeneradas ??
+        (estado == EstadoPrestamo.pendienteContrato
+            ? <Cuota>[]
+            : List.generate(
+                nCuotas,
+                (i) => Cuota(
+                  numero: i + 1,
+                  fecha: 'C${i + 1}',
+                  monto: double.parse(cuota.toStringAsFixed(2)),
+                  estado: EstadoCuota.pendiente,
+                ),
+              ));
     final p = Prestamo(
       id: id ?? 'p${prestamos.length + 1}',
       codigo: codigo ?? (700 + prestamos.length).toString().padLeft(4, '0'),
@@ -616,13 +640,16 @@ class AppStore extends ChangeNotifier {
       tasa: tasa,
       frecuencia: frecuencia,
       fecha: fecha,
-      estado: EstadoPrestamo.activo,
+      estado: estado,
       cuotas: cuotas,
+      numeroCuotas: nCuotas,
     );
     prestamos.insert(0, p);
     notifyListeners();
     return p;
   }
+
+  void refrescarPrestamos() => notifyListeners();
 
   void aplicarAbono(Cuota cuota, double monto) {
     cuota.montoPagado = (cuota.montoPagado + monto)
@@ -874,6 +901,9 @@ void seleccionarStoreParaUsuario(String correo) {
 
 String etiquetaEstado(EstadoPrestamo e) {
   switch (e) {
+    case EstadoPrestamo.pendienteContrato:
+      return 'INCOMPLETO';
+
     case EstadoPrestamo.activo:
       return 'ACTIVO';
 
